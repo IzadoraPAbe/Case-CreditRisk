@@ -42,7 +42,7 @@ The study covers descriptive statistics, hypothesis testing, correlation analysi
 | 5 | Credit policy | Band analysis, chi-square/Fisher tests, policy simulation, sensitivity |
 | 5b | Cut-off trade-off | Result vs. score cut-off, good payers lost per bad avoided, optimum per scenario |
 | 6 | Delinquent vs. paying profile | Mann-Whitney, Fisher, Cramér's V, Information Value |
-| 7 | Correlations | Spearman matrix, factor × outcome cross-correlation, lagged correlation |
+| 7 | Correlations | Spearman matrix, factor × outcome cross-correlation |
 | 8 | Probability of default | Logistic regression, decision tree, random forest; AUC, Gini, KS, Brier; deciles |
 | 8b | Algorithm benchmark | Neural networks, gradient boosting, SVM, k-NN under the same cross-validation |
 | 9 | Variable weights | Fisher linear discriminant analysis, Wilks' lambda, Box's M, leave-one-out |
@@ -50,8 +50,7 @@ The study covers descriptive statistics, hypothesis testing, correlation analysi
 | 11 | Collections | Aging buckets, channel fit, contact-cost simulation |
 | 12 | Fraud | Weighted rule engine and ranked review list |
 | 13 | Portfolio KPIs | Delinquency, over 30/60/90, vintages |
-| 14 | Prioritisation | Weighted decision matrix |
-| 15 | Export | Excel workbook, charts, text log |
+| 14 | Export | Excel workbook, charts, text log |
 
 ---
 
