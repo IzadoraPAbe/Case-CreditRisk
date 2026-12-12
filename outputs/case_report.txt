@@ -1,0 +1,729 @@
+
+========================================================================================
+STEP 1 - Load raw data and derived features
+========================================================================================
+Rows: 1000 | columns: 40 | period: 2024-01-01 to 2024-12-31 | cities: 26
+Approved: 884 (88.4%) | delinquent (all rows): 200
+
+========================================================================================
+STEP 2 - Data-quality audit
+========================================================================================
+
+[02_data_quality]
+                                                     value
+rows                                               1000.00
+exact duplicate rows                                  0.00
+ID_Proposta repeated (rows)                          88.00
+ID_Proposta repeated (distinct ids)                  44.00
+clients with >1 proposal                             51.00
+clients with incoherent age across proposals         46.00
+age > 100                                             1.00
+income < R$1k                                         1.00
+income > R$100k                                       1.00
+missing values stored as text 'nan' (read as NaN)   116.00
+rejected with delinquency > 0                       115.00
+rejected with a collection channel                  115.00
+rejected that pass the policy                         2.00
+approved that break the policy                        0.00
+lowest income/rent among approved                     2.65
+Repeated ID_Proposta: same client in 0, same date in 0, same city in 1 of 44 ids -> code reuse, not duplicated records.
+Spearman(income, days overdue) among delinquents = -1.00 -> possible leakage: income may have been captured or updated after the delinquency.
+
+========================================================================================
+STEP 3 - Rejected proposals that show delinquency
+========================================================================================
+
+[03_rejected_contract_footprint]
+                            approved  rejected
+'lives in property' filled    1.0000       0.0
+uses app                      0.4152       0.0
+median days overdue          68.0000     241.0
+contracts > 180 days          2.0000      92.0
+max days overdue            189.0000     359.0
+
+[03_collection_channel_rule]
+                                 min  max  size
+Aprovado_Credito canal_cobrança                
+não              call center      97  359   113
+                 whatsapp         80   81     2
+sim              app               1   28    19
+                 call center      92  189    33
+                 whatsapp          1   90    33
+Rejected whose overdue days run past 31/12/2024 even counted from the proposal date: 74 of 115
+Rejected that would need a snapshot later than any approved contract implies: 28 of 115
+Spearman(credit score, days overdue) among rejected: -0.89
+Rejected whose ID_Cliente also has an approved proposal: 8
+  R1 | Rejected applicants rented anyway because of a process failure
+       -> Unlikely for most: 0% have 'lives in property' and 0% use the app; at most 8 have another approved proposal
+  R2 | Days overdue of rejected applicants are external (bureau) debts
+       -> Most likely: median 241 days vs 68; rho(score, days) = -0.89; 74/115 exceed the proposal year
+  R3 | Collection fields were derived for every row
+       -> Likely: Same aging rule (call center from 92 days) applies to approved and rejected
+Treatment adopted: policy, profile and models use approved proposals only; rejected rows stay in the data, are analysed separately (fraud, sensitivity) and reported as a data-governance issue. Collections uses approved contracts as the main view and the full base as an alternative view.
+
+========================================================================================
+STEP 4 - Raw vs. treated data (robustness)
+========================================================================================
+
+[04_raw_vs_treated]
+                                    raw      treated  treated, 1 per client
+proposals                     1000.0000    1000.0000               945.0000
+approval rate                    0.8840       0.8840                 0.8857
+delinquency (approved)           0.0962       0.0962                 0.0968
+delinquency score 500-600        0.9655       0.9655                 0.9630
+delinquency income > R$36k       0.0145       0.0145                 0.0153
+mean income approved         37043.7668   36576.0927             36562.4086
+gain: income floor R$30k    382246.9199  379667.2943            375510.7573
+gain: score >= 650          249169.5999  249169.5999            261725.8397
+
+========================================================================================
+STEP 5 - Q2: credit policy performance and alternatives
+========================================================================================
+Approved 884 | delinquency 9.6% | over30 7.0% | over90 3.7% | estimated result R$ 4,228,143
+
+[05_by_score_band]
+             contracts  delinquency  over90        result
+score_band                                               
+(499, 600]          29       0.9655  0.7586 -2.574059e+05
+(600, 650]          22       0.5000  0.3182  1.346451e+04
+(650, 700]          80       0.1625  0.0500  3.417080e+05
+(700, 750]         153       0.0915  0.0000  7.786977e+05
+(750, 800]         227       0.0529  0.0000  1.254113e+06
+(800, 850]         204       0.0196  0.0000  1.141532e+06
+(850, 1000]        169       0.0178  0.0000  9.560332e+05
+
+[05_by_income_band]
+             contracts  delinquency  over90        result
+income_band                                              
+<=30k               37       1.0000  0.8919 -3.822469e+05
+30-35k              35       0.9143  0.0000  9.149201e+04
+35-36k              54       0.0926  0.0000  3.291591e+05
+>36k               758       0.0145  0.0000  4.189739e+06
+
+[05_by_ratio_band]
+                      contracts  delinquency  over90        result
+ratio_band                                                        
+(0.0, 3.0]                    5       1.0000  1.0000 -8.869098e+04
+(3.0, 4.0]                   89       0.2022  0.1011  5.655802e+05
+(4.0, 5.0]                  177       0.1073  0.0169  1.326139e+06
+(5.0, 6.0]                  134       0.0896  0.0373  7.718065e+05
+(6.0, 8.0]                  171       0.0643  0.0292  7.894568e+05
+(8.0, 12.0]                 167       0.0958  0.0359  5.585895e+05
+(12.0, 1000000000.0]        141       0.0284  0.0000  3.052621e+05
+
+[05_by_age_band]
+           contracts  delinquency  over90       result
+age_band                                              
+(17, 25]          67       0.0448  0.0149  367313.7892
+(25, 30]          97       0.0619  0.0206  481509.3495
+(30, 35]          82       0.1098  0.0488  361550.9005
+(35, 40]          87       0.1149  0.0230  411808.8928
+(40, 45]         101       0.1188  0.0198  530113.1708
+(45, 50]          79       0.0633  0.0253  411272.5587
+(50, 55]         110       0.1091  0.0545  535891.5101
+(55, 60]          90       0.1000  0.0444  365342.2411
+(60, 65]          78       0.0897  0.0513  342736.7922
+(65, 200]         93       0.1290  0.0645  420604.0881
+
+[05_by_quarter]
+         contracts  delinquency  over90        result
+quarter                                              
+1              220       0.0864  0.0227  1.141679e+06
+2              224       0.1071  0.0357  1.071528e+06
+3              228       0.1053  0.0526  1.051780e+06
+4              212       0.0849  0.0377  9.631560e+05
+
+[05_score_x_income_matrix]
+income_band  <=30k  30-35k  35-36k    >36k
+score_band                                
+(499, 600]     1.0  1.0000     NaN  0.0000
+(600, 650]     1.0  1.0000  0.5000  0.0000
+(650, 700]     1.0  1.0000  0.2500  0.0154
+(700, 750]     1.0  1.0000  0.0667  0.0079
+(750, 800]     NaN  0.8333  0.1250  0.0244
+(800, 850]     NaN  0.7500  0.0000  0.0053
+(850, 1000]    NaN  0.0000  0.0000  0.0186
+  H1 | Score cut-off at 500 is too low
+       -> Confirmed: score 500-600: 97% delinquent, result R$ -257,406
+  H2 | The 2x income rule controls risk
+       -> Refuted: non-binding: lowest approved income/rent = 2.65x
+  H3 | Absolute income separates risk better than the ratio
+       -> Confirmed (leakage caveat): income <= R$35k: 96%; > R$36k: 1.5%
+  H4 | Age, city, living in the property or app use change risk
+       -> No relevant effect: chi2 p-values: age 0.65, city 0.50, lives 0.88, app 0.64
+  H5 | Seasonality across 2024 quarters
+       -> No relevant effect: quarterly delinquency 8.5% to 10.7%
+
+[05_policy_simulation]
+                                  approved  approval vs today  delinquency  over90    result R$  delta vs today R$
+policy                                                                                                            
+Current (score>=500, income>=2x)       884              1.000        0.096   0.037  4228143.293              0.000
+Score >= 650                           834              0.943        0.055   0.005  4477312.893         249169.600
+Score >= 700                           754              0.853        0.044   0.000  4133195.907         -94947.386
+Income >= 4x rent                      790              0.894        0.078   0.024  3751254.053        -476889.240
+Income >= R$30k                        847              0.958        0.057   0.000  4610390.213         382246.920
+Residual income >= R$25k               841              0.951        0.050   0.002  4581145.310         353002.017
+Score x income matrix                  806              0.912        0.017   0.000  4483477.588         255334.295
+
+[05_policy_sensitivity_delta_R$]
+                            Score >= 650  Score >= 700  Income >= 4x rent  Income >= R$30k  Residual income >= R$25k  Score x income matrix
+scenario                                                                                                                                   
+fee 5%, 12m, recovery x1        352408.0      168813.0          -161863.0         454664.0                  449351.0               413977.0
+fee 8%, 12m, recovery x1        249170.0      -94947.0          -476889.0         382247.0                  353002.0               255334.0
+fee 12%, 12m, recovery x1       111519.0     -446628.0          -896924.0         285691.0                  224537.0                43811.0
+fee 8%, 30m, recovery x1       -163782.0    -1149990.0         -1736995.0          92578.0                  -32395.0              -379236.0
+fee 8%, 12m, recovery x0.5      374630.0       61830.0          -373399.0         509092.0                  515659.0               472429.0
+fee 8%, 12m, recovery x1.5      127001.0     -246297.0          -571882.0         255402.0                  193390.0                51883.0
+
+========================================================================================
+STEP 5b - Cut-off trade-off (tight policies reject good payers)
+========================================================================================
+
+[05b_score_cutoff_tradeoff]
+              approved  approval_vs_today  delinquency  bads_avoided  goods_rejected  goods_lost_per_bad_avoided  revenue_lost_R$    result_R$  delta_vs_current_R$
+score_cutoff                                                                                                                                                       
+500                884              1.000        0.096             0               0                         NaN            0.000  4228143.293                0.000
+525                879              0.994        0.091             5               0                       0.000            0.000  4280287.780            52144.487
+550                871              0.985        0.083            13               0                       0.000            0.000  4366018.751           137875.458
+575                861              0.974        0.072            23               0                       0.000            0.000  4454432.181           226288.888
+600                855              0.967        0.067            28               1                       0.036         5962.474  4485549.193           257405.900
+625                849              0.960        0.064            31               4                       0.129        29880.682  4496189.792           268046.499
+650                834              0.943        0.055            39              11                       0.282        73477.488  4477312.893           249169.600
+675                808              0.914        0.051            44              32                       0.727       189279.216  4371429.821           143286.528
+700                754              0.853        0.044            52              78                       1.500       438004.694  4133195.907           -94947.386
+725                696              0.787        0.037            59             129                       2.186       724222.003  3825186.889          -402956.404
+750                611              0.691        0.031            66             207                       3.136      1121795.078  3406330.836          -821812.458
+775                505              0.571        0.028            71             308                       4.338      1681520.611  2824032.778         -1404110.515
+800                383              0.433        0.021            77             424                       5.506      2338005.562  2136509.225         -2091634.068
+825                272              0.308        0.026            78             534                       6.846      2938076.198  1530124.032         -2698019.261
+850                173              0.196        0.017            82             629                       7.671      3469331.837   976298.992         -3251844.301
+875                 99              0.112        0.030            82             703                       8.573      3866986.800   578644.029         -3649499.264
+900                 56              0.063        0.036            83             745                       8.976      4123384.934   314178.228         -3913965.065
+925                 23              0.026        0.043            84             777                       9.250      4311875.242   117842.007         -4110301.286
+950                  8              0.009        0.000            85             791                       9.306      4375567.238    47015.491         -4181127.802
+Value-maximising score cut-off: 625 (approval 96%, delinquency 6.4%, result R$ 4,496,190)
+First zero-delinquency cut-off: 950 -> approval 1%, 791 good payers rejected, result R$ 47,015 (-4,181,128 vs today)
+
+[05b_optimal_cutoff_by_scenario]
+                            optimal_cutoff  gain_at_optimum_R$  result_at_900_vs_today_R$
+scenario                                                                                 
+fee 5%, 12m, recovery x1               650            352408.0                 -2190726.0
+fee 8%, 12m, recovery x1               625            268046.0                 -3913965.0
+fee 12%, 12m, recovery x1              600            179441.0                 -6211617.0
+fee 8%, 30m, recovery x1               550             43483.0                -10806922.0
+fee 8%, 12m, recovery x0.5             650            374630.0                 -3684639.0
+fee 8%, 12m, recovery x1.5             625            165677.0                 -4120134.0
+  H10 | The tighter the cut-off, the better the result
+       -> Refuted: result peaks at score 625 and falls afterwards; zero delinquency at 950 costs good customers and revenue
+
+========================================================================================
+STEP 6 - Delinquent vs. non-delinquent profile
+========================================================================================
+
+[06_profile_approved]
+                               stat  non_delinquent  delinquent  p_value      IV
+variable                                                                        
+Renda_Mensal                 median      37241.9100  31343.1500   0.0000  2.7777
+residual_income              median      31540.1500  24890.2100   0.0000  2.2305
+Score_Credito                median        794.0000    667.0000   0.0000  1.4074
+rent_to_income               median          0.1508      0.1999   0.0000  0.3019
+Cidade_Imovel         Cramer V=0.17             NaN         NaN   0.4985  0.2976
+Idade_Cliente                median         46.0000     47.0000   0.1735  0.0977
+incoherent_age                share          0.0438      0.1176   0.0075  0.0853
+region                Cramer V=0.09             NaN         NaN   0.1063  0.0824
+Valor_Aluguel                median       5604.9700   6318.5600   0.4967  0.0488
+other_city_30d                share          0.0100      0.0353   0.0803  0.0413
+repeated_client               share          0.1014      0.1529   0.1411  0.0273
+south_southeast               share          0.2566      0.3294   0.1551  0.0269
+month                        median          6.0000      6.0000   0.8730  0.0214
+uses_app                      share          0.4180      0.3882   0.6442  0.0034
+cadastral_anomaly             share          0.0025      0.0000   1.0000  0.0017
+lives_in_property             share          0.8323      0.8471   0.8782  0.0009
+rejected_before               share          0.0063      0.0000   1.0000  0.0002
+repeated_proposal_id          share          0.0876      0.0824   1.0000  0.0000
+
+[06_profile_full_base]
+                               stat  non_delinquent  delinquent  p_value      IV
+variable                                                                        
+Renda_Mensal                 median      37241.7350  20966.4050   0.0000  5.9486
+residual_income              median      31537.8900  15674.6350   0.0000  4.6964
+Score_Credito                median        794.5000    471.0000   0.0000  3.4743
+rent_to_income               median          0.1509      0.2616   0.0000  1.0258
+lives_in_property             share          0.8312      0.3600   0.0000  1.0173
+uses_app                      share          0.4175      0.1650   0.0000  0.3204
+Cidade_Imovel         Cramer V=0.17             NaN         NaN   0.2539  0.1897
+Valor_Aluguel                median       5604.3150   5648.7750   0.5442  0.0653
+region                Cramer V=0.08             NaN         NaN   0.1684  0.0387
+month                        median          6.0000      6.0000   0.5169  0.0155
+incoherent_age                share          0.0438      0.0700   0.1416  0.0144
+other_city_30d                share          0.0100      0.0200   0.2719  0.0089
+repeated_client               share          0.1013      0.1250   0.3682  0.0063
+Idade_Cliente                median         46.0000     46.0000   0.6925  0.0050
+south_southeast               share          0.2562      0.2850   0.4191  0.0044
+rejected_before               share          0.0062      0.0100   0.6322  0.0033
+cadastral_anomaly             share          0.0038      0.0000   1.0000  0.0011
+repeated_proposal_id          share          0.0875      0.0900   0.8895  0.0002
+
+[06_fraud_signals_vs_delinquency]
+                      approved_with_signal  delinquency_with  delinquency_without
+signal                                                                           
+incoherent_age                        45.0            0.2222               0.0894
+other_city_30d                        11.0            0.2727               0.0939
+repeated_client                       94.0            0.1383               0.0911
+cadastral_anomaly                      2.0            0.0000               0.0964
+repeated_proposal_id                  77.0            0.0909               0.0967
+2+ signals                            19.0            0.2632               0.0925
+
+[06_multi_contract_clients]
+                                    value
+clients with 2+ contracts          42.000
+none late                          30.000
+some late                          11.000
+all late                            1.000
+expected 'some late' by chance      7.561
+clients 'living' in 2+ properties  30.000
+
+[06_days_overdue_correlates]
+                dias_atraso
+dias_atraso          1.0000
+Score_Credito       -0.9497
+Renda_Mensal        -0.9963
+rent_to_income       0.6640
+Idade_Cliente       -0.0734
+Score_Cobrança      -0.9659
+nps                 -0.0729
+uses_app            -0.3776
+
+========================================================================================
+STEP 7 - Correlation analysis
+========================================================================================
+Score_Credito       -0.34
+Renda_Mensal        -0.44
+residual_income     -0.41
+Valor_Aluguel        0.02
+rent_to_income       0.16
+Idade_Cliente        0.05
+month               -0.01
+lives_in_property    0.01
+uses_app            -0.02
+fraud_signals        0.04
+Score_Cobrança      -0.37
+nps                 -0.04
+dias_atraso          1.00
+delinquent           1.00
+
+[07_cross_correlation]
+                      delinquent  over30  over90  dias_atraso  Score_Cobrança   nps
+Score_Credito              -0.34   -0.36   -0.32        -0.35            0.09  0.01
+Renda_Mensal               -0.44   -0.44   -0.33        -0.45            0.18  0.03
+residual_income            -0.41   -0.41   -0.33        -0.42            0.15  0.08
+Valor_Aluguel               0.02   -0.03   -0.02         0.02            0.05 -0.05
+rent_to_income              0.16    0.12    0.13         0.16           -0.02 -0.06
+Idade_Cliente               0.05    0.04    0.07         0.05           -0.01  0.04
+month                      -0.01    0.03    0.04        -0.00           -0.04  0.03
+lives_in_property           0.01    0.00   -0.01         0.01            0.01  0.02
+uses_app                   -0.02    0.02    0.02        -0.01           -0.00  0.14
+south_southeast             0.05    0.04    0.04         0.05           -0.04 -0.07
+cadastral_anomaly          -0.02   -0.01   -0.01        -0.02            0.05 -0.06
+repeated_proposal_id       -0.01   -0.01   -0.02        -0.01            0.01  0.03
+repeated_client             0.05    0.05   -0.01         0.05           -0.04  0.04
+incoherent_age              0.10    0.10    0.04         0.10           -0.06 -0.04
+rejected_before            -0.02   -0.02   -0.01        -0.02            0.04 -0.03
+other_city_30d              0.07    0.09    0.03         0.07           -0.03 -0.01
+
+========================================================================================
+STEP 8 - Probability-of-default models
+========================================================================================
+
+[08_model_metrics]
+                                                          AUC  AUC_sd   Gini     KS  Brier
+scenario                 model                                                            
+Approved, all features   Logistic regression            0.925   0.054  0.850  0.804  0.035
+                         Decision tree (depth 3)        0.924   0.054  0.847  0.815  0.055
+                         Random forest                  0.948   0.042  0.896  0.849  0.028
+                         Credit score only (benchmark)  0.835     NaN  0.670  0.545    NaN
+Approved, without income Logistic regression            0.835   0.059  0.670  0.602  0.060
+                         Decision tree (depth 3)        0.804   0.061  0.608  0.516  0.143
+                         Random forest                  0.834   0.045  0.669  0.570  0.081
+                         Credit score only (benchmark)  0.835     NaN  0.670  0.545    NaN
+
+[08_logistic_coefficients]
+                   std_coef  odds_ratio_per_sd
+Renda_Mensal        -5.0905             0.0062
+Valor_Aluguel       -2.1158             0.1205
+Score_Credito       -0.7926             0.4527
+month               -0.1065             0.8990
+lives_in_property   -0.0699             0.9325
+uses_app            -0.0384             0.9623
+Idade_Cliente       -0.0151             0.9850
+repeated_client      0.0821             1.0855
+fraud_signals        0.1043             1.1099
+south_southeast      0.1670             1.1818
+rent_to_income       2.5633            12.9786
+
+Decision tree rules (all features):
+|--- Income <= 35636.45
+|   |--- Income <= 35054.16
+|   |   |--- Income <= 32708.54
+|   |   |   |--- class: 1
+|   |   |--- Income >  32708.54
+|   |   |   |--- class: 1
+|   |--- Income >  35054.16
+|   |   |--- class: 1
+|--- Income >  35636.45
+|   |--- Month <= 1.50
+|   |   |--- Income <= 37487.31
+|   |   |   |--- class: 0
+|   |   |--- Income >  37487.31
+|   |   |   |--- class: 0
+|   |--- Month >  1.50
+|   |   |--- Rent / income <= 0.18
+|   |   |   |--- class: 0
+|   |   |--- Rent / income >  0.18
+|   |   |   |--- class: 0
+
+
+[08_tree_leaves]
+      contracts  real_delinquency  income_min  income_max
+leaf                                                     
+3            53            1.0000    19401.74    32607.77
+4            20            0.8500    32809.31    35027.37
+5            20            0.1500    35080.95    35612.04
+8            47            0.0851    35841.20    37485.72
+9            25            0.0000    37488.90    39076.30
+11          459            0.0022    35730.40   450000.00
+12          260            0.0269    35660.85    40000.00
+Decision tree rules (without income):
+|--- Credit score <= 705.50
+|   |--- Credit score <= 649.50
+|   |   |--- Credit score <= 583.00
+|   |   |   |--- class: 1
+|   |   |--- Credit score >  583.00
+|   |   |   |--- class: 1
+|   |--- Credit score >  649.50
+|   |   |--- Rent <= 6673.24
+|   |   |   |--- class: 1
+|   |   |--- Rent >  6673.24
+|   |   |   |--- class: 0
+|--- Credit score >  705.50
+|   |--- Rent <= 7503.32
+|   |   |--- Credit score <= 739.50
+|   |   |   |--- class: 0
+|   |   |--- Credit score >  739.50
+|   |   |   |--- class: 0
+|   |--- Rent >  7503.32
+|   |   |--- Rent <= 9387.29
+|   |   |   |--- class: 1
+|   |   |--- Rent >  9387.29
+|   |   |   |--- class: 0
+
+
+[08_random_forest_importance]
+                   gini_importance  permutation_auc_drop
+Renda_Mensal                0.5558                0.1188
+Score_Credito               0.1952                0.0045
+rent_to_income              0.0949                0.0027
+Valor_Aluguel               0.0627                0.0016
+month                       0.0313                0.0015
+Idade_Cliente               0.0368                0.0011
+south_southeast             0.0099                0.0005
+uses_app                    0.0048                0.0002
+fraud_signals               0.0044                0.0001
+lives_in_property           0.0019                0.0000
+repeated_client             0.0022                0.0000
+
+[08_logistic_deciles]
+        contracts  mean_pd  real_delinquency  bads  share_of_all_bads
+decile                                                               
+1              89   0.0027            0.0225     2             0.0235
+2              88   0.0083            0.0227     2             0.0235
+3              88   0.0133            0.0000     0             0.0000
+4              89   0.0188            0.0000     0             0.0000
+5              88   0.0252            0.0114     1             0.0118
+6              88   0.0338            0.0000     0             0.0000
+7              89   0.0443            0.0337     3             0.0353
+8              88   0.0643            0.0568     5             0.0588
+9              88   0.1053            0.0795     7             0.0824
+10             89   0.6069            0.7303    65             0.7647
+
+[08_pd_vs_score_policy]
+          delinquency cut by score  delinquency cut by model PD  over90 by score  over90 by PD
+approval                                                                                      
+1.00                        0.0962                       0.0962           0.0373        0.0373
+0.95                        0.0583                       0.0488           0.0071        0.0000
+0.90                        0.0477                       0.0251           0.0013        0.0000
+0.85                        0.0426                       0.0213           0.0000        0.0000
+
+========================================================================================
+STEP 8b - Algorithm benchmark (why not a neural network?)
+========================================================================================
+
+[08b_algorithm_benchmark]
+                                           AUC_mean  AUC_sd  AUC_min  Brier  fit_seconds_25_folds                         explainability
+model                                                                                                                                   
+Random forest                                 0.949   0.042    0.862  0.028                31.886       Medium: feature importance, SHAP
+Gradient boosting                             0.945   0.046    0.820  0.021                 3.064       Medium: feature importance, SHAP
+Neural network, tuned (MLP 8, L2=0.1)         0.935   0.050    0.818  0.033                19.270                         Low: black box
+SVM (RBF)                                     0.925   0.052    0.801  0.038                 1.144                      Low: kernel space
+Logistic regression                           0.925   0.054    0.807  0.033                 0.312  High: coefficients / scorecard points
+Decision tree (depth 3)                       0.924   0.054    0.826  0.054                 0.179                   High: readable rules
+Neural network, larger (MLP 64-32)            0.913   0.058    0.787  0.035                42.423                         Low: black box
+k-NN (k=15)                                   0.817   0.083    0.635  0.062                 0.259                    Low: no global rule
+Neural network, early stopping (MLP 16-8)     0.404   0.066    0.282  0.118                 1.055                         Low: black box
+Neural networks: the tuned small network is within noise of logistic regression (+0.01 AUC, fold SD 0.05) and below random forest and gradient boosting; a larger network loses AUC and stability; early stopping on ~8 validation events per fold fails. Same or lower accuracy, more tuning, less explainability -> not chosen.
+Events per variable: 85 delinquent / 11 features = 7.7 (rule of thumb for stable models: 10+; neural networks need far more).
+
+========================================================================================
+STEP 9 - Linear discriminant analysis
+========================================================================================
+
+[09_lda_weights - Approved, all variables]
+                   structure_loading  std_coefficient  raw_coefficient
+log_income                    -0.825           -1.000          -16.281
+Score_Credito                 -0.638           -0.705           -0.007
+rent_to_income                 0.250            0.348            3.777
+fraud_signals                  0.072            0.187            0.307
+repeated_client                0.062           -0.004           -0.009
+south_southeast                0.062            0.139            0.228
+Idade_Cliente                  0.055            0.076            0.004
+uses_app                      -0.023            0.187            0.275
+lives_in_property              0.015           -0.103           -0.201
+
+[09_lda_univariate - Approved, all variables]
+                   wilks_lambda         F  p_value
+variable                                          
+Score_Credito            0.7968  224.9045   0.0000
+log_income               0.7009  376.4337   0.0000
+rent_to_income           0.9622   34.6598   0.0000
+Idade_Cliente            0.9981    1.6818   0.1950
+lives_in_property        0.9999    0.1206   0.7285
+uses_app                 0.9997    0.2802   0.5967
+south_southeast          0.9976    2.1003   0.1476
+fraud_signals            0.9968    2.8656   0.0908
+repeated_client          0.9976    2.1500   0.1429
+
+[09_lda_weights - Approved, without income]
+                   structure_loading  std_coefficient  raw_coefficient
+Score_Credito                 -0.895           -1.000           -0.012
+rent_to_income                 0.352            0.587            7.879
+fraud_signals                  0.101            0.136            0.276
+repeated_client                0.088            0.032            0.093
+south_southeast                0.087            0.104            0.211
+Idade_Cliente                  0.077            0.044            0.003
+uses_app                      -0.032            0.307            0.558
+lives_in_property              0.021           -0.221           -0.532
+
+[09_lda_summary]
+                                   Approved, all variables  Approved, without income
+n                                                 884.0000                  884.0000
+delinquent                                         85.0000                   85.0000
+wilks_lambda                                        0.6145                    0.7587
+chi2                                              427.2577                  242.4462
+p_value                                             0.0000                    0.0000
+canonical_corr                                      0.6209                    0.4912
+centroid_paying                                    -0.2583                   -0.1839
+centroid_delinquent                                 2.4282                    1.7290
+loo_accuracy_sample_priors                          0.9514                    0.9276
+loo_hits_delinquent_sample_priors                  42.0000                   35.0000
+loo_accuracy_equal_priors                           0.9344                    0.8145
+sensitivity_equal_priors                            0.6706                    0.6824
+specificity_equal_priors                            0.9625                    0.8285
+proportional_chance_criterion                       0.8262                    0.8262
+loo_auc                                             0.9149                    0.8522
+box_m_p_value                                       0.0000                    0.0000
+
+========================================================================================
+STEP 10 - Q1: new product evidence
+========================================================================================
+
+[10_rent_to_own_evidence]
+                                                 value
+median rent/income                              0.1538
+share rent/income < 20%                         0.6934
+median slack up to 30% of income (R$)        5319.9205
+share living in the property                    0.8337
+eligible (on time, score>=700, lives there)   600.0000
+eligible share of approved                      0.6787
+eligible median slack (R$)                   5058.9130
+
+[10_grey_zone_evidence]
+                                                  value
+rejected                                       116.0000
+rejected with income >= 2x rent                 76.0000
+rejected with score 400-499                     34.0000
+mean days overdue, rejected with score >= 400  164.3158
+
+[10_nps_by_age_and_app]
+usa_app    não   sim  app adoption
+age_band                          
+<=30     -57.6 -36.5        0.3854
+31-40    -41.7 -41.8        0.4225
+41-50    -41.2 -20.3        0.3366
+51-60    -55.7 -31.5        0.3288
+61+      -38.5  -6.9        0.3711
+
+[10_nps_ols]
+                coef       t  p_value
+const         4.6938  6.2477   0.0000
+uses_app      0.8333  3.9482   0.0001
+age           0.0086  1.2553   0.2097
+delinquent   -0.2209 -0.5857   0.5582
+credit_score -0.0001 -0.0854   0.9320
+NPS app users -27.8 vs non-users -47.2 (Mann-Whitney p=0.0000)
+Delinquency approved: app 9.0% vs no app 10.1% (Fisher p=0.64)
+App adoption: lives in property 49% vs not 4%; rejected 0%
+
+[10_joint_score_value]
+                                         value
+AUC bureau score only                   0.8317
+AUC bureau score + income               0.9310
+delinquency @90% approval, score only   0.0479
+delinquency @90% approval, joint        0.0151
+on-time approved with score < 700      78.0000
+
+========================================================================================
+STEP 11 - Q3.1: collections
+========================================================================================
+
+[11_buckets_approved]
+        contracts  overdue_balance  app  whatsapp  call_center  uses_app  collection_score    nps  balance_share
+bucket                                                                                                          
+1-30           23        66936.978   19         4            0     0.217           986.478  -39.1          0.060
+31-90          29       299571.683    0        29            0     0.448           942.034  -44.8          0.266
+91-180         31       717654.009    0         0           31     0.452           876.581  -58.1          0.638
+180+            2        40662.868    0         0            2     0.500           840.000 -100.0          0.036
+
+[11_channel_migration_approved]
+proposed_channel  app  call center  whatsapp
+canal_cobrança                              
+app                 4            0        15
+call center         0            7        26
+whatsapp            1            0        32
+
+[11_contact_cost_approved]
+                                value
+monthly cost now (R$)       3734.0000
+monthly cost proposed (R$)  1586.0000
+saving                         0.5753
+
+[11_buckets_full_base]
+        contracts  overdue_balance  app  whatsapp  call_center  uses_app  collection_score   nps  balance_share
+bucket                                                                                                         
+1-30           23        66936.978   19         4            0     0.217           986.478 -39.1          0.011
+31-90          31       327066.110    0        31            0     0.419           941.581 -41.9          0.053
+91-180         52      1256781.808    0         0           52     0.269           869.654 -48.1          0.202
+180+           94      4555561.868    0         0           94     0.011           731.191 -54.3          0.734
+
+[11_channel_migration_full_base]
+proposed_channel  app  call center  whatsapp
+canal_cobrança                              
+app                 4            0        15
+call center         0          109        37
+whatsapp            1            0        34
+
+[11_contact_cost_full_base]
+                                 value
+monthly cost now (R$)       15058.0000
+monthly cost proposed (R$)  11942.0000
+saving                          0.2069
+
+[11_channel_vs_profile_approved]
+                contracts  min_days  max_days  uses_app
+canal_cobrança                                         
+app                    19         1        28    0.2105
+call center            33        92       189    0.4545
+whatsapp               33         1        90    0.4242
+
+[11_nps_by_bucket]
+        size    mean  nps_score
+bucket                         
+0        800  5.3788      -37.9
+1-30      23  5.7826      -39.1
+31-90     31  5.1613      -41.9
+91-180    52  4.6923      -48.1
+180+      94  4.8723      -54.3
+Kruskal-Wallis, NPS across aging buckets: p=0.32 (mean scores do not differ significantly)
+  H6 | Collection channel matches customer profile
+       -> Refuted: 15 of 19 approved contacted via app do not use the app
+  H7 | Digital customers have better NPS
+       -> Confirmed (correlation): NPS app -27.8 vs -47.2
+  H8 | Collection score helps prioritise
+       -> Partial: across buckets it mirrors aging (slope -0.99/day, R2 0.93); within buckets rho with income 0.20 to 0.83
+  H9 | Recoverable value sits in early/middle aging (approved view)
+       -> Confirmed: approved overdue balance concentrated in 31-180 days; almost nothing above 180
+
+========================================================================================
+STEP 12 - Q3.2: fraud screening
+========================================================================================
+
+[12_fraud_rules]
+                             weight  proposals_flagged
+rejected_then_approved_jump       4                 12
+multi_city_30d                    3                 24
+implausible_age                   3                  1
+implausible_income                3                  2
+high_score_zero_income            3                  1
+incoherent_age                    2                 95
+cloned_income                     2                  2
+high_score_early_default          2                  7
+round_income                      1                  2
+repeated_proposal_id              1                 88
+     ID_Proposta  ID_Cliente Data_Proposta  Idade_Cliente   Cidade_Imovel  Valor_Aluguel  Renda_Mensal  Score_Credito Aprovado_Credito  dias_atraso mora_imovel  fraud_score                                                                                      reasons
+182         5687        8166    2024-12-26             29  Belo Horizonte        4691.59      33353.84            759              sim           38         sim           10  rejected_then_approved_jump; multi_city_30d; high_score_early_default; repeated_proposal_id
+154         7994        4296    2024-02-15             48         Vitória        9583.36      38853.32            962              sim            0         sim            9                                  rejected_then_approved_jump; multi_city_30d; incoherent_age
+612         3356        4296    2024-01-26             36      Rio Branco        5486.85      21715.90            422              não          150         NaN            9                                  rejected_then_approved_jump; multi_city_30d; incoherent_age
+752         1927        8166    2024-12-26             30           Natal        8020.59      10722.71            168              não          283         NaN            9                                  rejected_then_approved_jump; multi_city_30d; incoherent_age
+311         4868        2224    2024-02-06             43        Teresina        6252.18      37938.14            858              sim            0         sim            7                                                multi_city_30d; incoherent_age; cloned_income
+744         9129        9180    2024-09-24             61        Curitiba        2174.98      36599.41            824              sim            0         não            7                            rejected_then_approved_jump; incoherent_age; repeated_proposal_id
+969         1904        4491    2024-06-01             59        Brasília        3019.08      35986.22            817              sim            0         sim            7                            rejected_then_approved_jump; incoherent_age; repeated_proposal_id
+616         5589        4491    2024-02-18             57        São Luís        6150.34      10243.73            125              não          285         NaN            7                            rejected_then_approved_jump; incoherent_age; repeated_proposal_id
+104         8686        1323    2024-10-18             66        São Luís        3510.19      38871.07            748              sim            0         sim            6                                                  rejected_then_approved_jump; incoherent_age
+7           8302        1124    2024-11-29             64         Vitória        5796.22      37702.49            916              sim            0         sim            6                                                  rejected_then_approved_jump; incoherent_age
+257         2391        8296    2024-01-14             32  Belo Horizonte        2782.62      28310.67            573              sim           99         sim            6                                         multi_city_30d; incoherent_age; repeated_proposal_id
+977         2605        1124    2024-05-02             46          Macapá        7187.14      13997.07            408              não          218         NaN            6                                                  rejected_then_approved_jump; incoherent_age
+940         2353        9180    2024-05-15             33          Manaus        3735.03      10274.41            179              não          286         NaN            6                                                  rejected_then_approved_jump; incoherent_age
+258         5378        1323    2024-05-05             52         Vitória        2862.49       3767.25            108              não          337         NaN            6                                                  rejected_then_approved_jump; incoherent_age
+951         9208        9195    2024-04-02             52       Fortaleza        1966.16          0.10            884              não            0         NaN            6                                                   implausible_income; high_score_zero_income
+268         3795        7248    2024-02-27             28        São Luís        2524.37      38484.12            843              sim            0         sim            5                                                               multi_city_30d; incoherent_age
+690         5091        2458    2024-06-19             47  Belo Horizonte        6953.62      38238.91            836              sim            0         sim            5                                                               multi_city_30d; incoherent_age
+716         9570        8296    2024-01-01             50        São Luís        7773.34      37361.33            773              sim            0         sim            5                                                               multi_city_30d; incoherent_age
+217         8510        2458    2024-07-04             51          Manaus        2618.94      37301.81            922              sim            0         sim            5                                                               multi_city_30d; incoherent_age
+490         8960        6541    2024-05-23             45          Recife        7752.56      37297.90            817              sim            0         sim            5                                                               multi_city_30d; incoherent_age
+Proposals with a strong signal (manual-review workload): 54 of 1000 (5.4%)
+Chance check: with ~800 incomes between R$35k and R$39k, ~8 pairs within R$0.05 occur at random; only identical-to-the-cent incomes are flagged.
+
+========================================================================================
+STEP 13 - Portfolio delinquency KPIs
+========================================================================================
+
+[13_portfolio_kpis]
+                                                    value
+delinquency rate (any delay)                 9.620000e-02
+over30                                       7.010000e-02
+over60                                       5.090000e-02
+over90 (NPL)                                 3.730000e-02
+over90 weighted by rent                      3.550000e-02
+overdue balance (R$)                         1.124826e+06
+overdue balance / monthly rent of portfolio  2.199000e-01
+mean days overdue among delinquents          7.240000e+01
+
+[13_vintages_by_month]
+       contracts  delinquency  over30  over90
+month                                        
+1             78       0.0769  0.0128  0.0128
+2             75       0.0800  0.0667  0.0267
+3             67       0.1045  0.0448  0.0299
+4             67       0.0896  0.0746  0.0299
+5             79       0.1266  0.1013  0.0380
+6             78       0.1026  0.0897  0.0385
+7             83       0.1205  0.0964  0.0482
+8             63       0.1746  0.1429  0.0952
+9             82       0.0366  0.0366  0.0244
+10            64       0.0469  0.0312  0.0156
+11            82       0.1341  0.0976  0.0732
+12            66       0.0606  0.0455  0.0152
+Older vintages do not accumulate more delinquency -> days overdue look like a single snapshot; vintage curves (MOB 3/6/12), roll rates and cure rates need monthly payment history.
+
+========================================================================================
+STEP 14 - Export
+========================================================================================
