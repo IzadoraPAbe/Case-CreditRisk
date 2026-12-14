@@ -93,7 +93,9 @@ table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--grid);white-space:nowrap}
 th{color:var(--text-secondary);font-weight:600;font-size:12px;position:sticky;top:0;background:var(--surface-1);cursor:pointer}
 td.num,th.num{text-align:right}
-.tablewrap{max-height:460px;overflow:auto;border-radius:10px}#fraudTable{max-height:300px}
+.tablewrap{max-height:460px;overflow:auto;border-radius:10px}
+.fchips{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}.fcount{margin-top:8px;font-size:12.5px;color:var(--text-secondary)}
+#fraudTable td.ach{min-width:260px;white-space:normal}#fraudTable td.forte{min-width:150px;white-space:normal;color:var(--bad,#B4442E);font-weight:600}
 .pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:600}
 .pill.ok{background:rgba(47,143,91,.14);color:var(--good)}
 .pill.no{background:rgba(194,65,12,.12);color:var(--bad)}
@@ -194,8 +196,8 @@ footer{color:var(--text-tertiary);font-size:12px;border-top:1px solid var(--bord
   <p class="lead">Os dados incompatíveis ficaram na base como sinais. Idade incoerente e mudança de cidade em poucos dias dobram a taxa de atraso entre os aprovados.</p>
   <div class="grid g2">
     <div class="card"><h3>Inadimplência com e sem cada sinal (aprovados da seleção)</h3><div class="legend" id="fraudLegend"></div><div id="fraudBars"></div></div>
-    <div class="card"><h3>Propostas com maior nota de fraude (seleção)</h3><p class="cap">Nota = soma de regras com peso. Lista completa na planilha de resultados.</p><div class="tablewrap" id="fraudTable"></div></div>
   </div>
+  <div class="card" style="margin-top:14px"><h3>Propostas com indicativo de fraude (seleção)</h3><p class="cap">Nota = soma dos pesos das regras. Sinal forte = idade incoerente, reprovado antes, outra cidade em até 30 dias ou cadastro impossível; ele fica na proposta posterior do par, e a anterior mostra o achado só na coluna Achados.</p><div class="fchips" id="fraudChips"></div><div class="tablewrap" id="fraudTable"></div><p class="fcount" id="fraudCount"></p></div>
 </section>
 
 <section>
@@ -243,7 +245,7 @@ const mean=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:NaN;
 const POP=[['all','Todos',d=>true],['polOk','Aprovados pela política',d=>d.aprovado===1],['polNo','Reprovados pela política',d=>d.aprovado===0],
   ['modOk','Aprovados pelo modelo',d=>d.modelo===1],['modNo','Reprovados pelo modelo',d=>d.modelo===0]];
 const SIT=[[0,'Sem atraso'],[1,'1 a 30 dias'],[2,'Mais de 30 dias']];
-const S={pop:'all',sit:new Set([0,1,2]),page:0,sort:null,sortDir:1,q:''};
+const S={fraudStrong:false,pop:'all',sit:new Set([0,1,2]),page:0,sort:null,sortDir:1,q:''};
 const GROUPS={sit:[{k:0,l:'Sem atraso',c:'--s1',f:d=>d.sit===0},{k:1,l:'1 a 30 dias',c:'--s2',f:d=>d.sit===1},{k:2,l:'Mais de 30 dias',c:'--s3',f:d=>d.sit===2}]};
 const sel=()=>{const pf=POP.find(p=>p[0]===S.pop)[2];return D.filter(d=>pf(d)&&S.sit.has(d.sit));};
 
@@ -479,9 +481,17 @@ function renderFraud(X){
       (isFinite(a)?`<rect x="${l}" y="${y+3}" width="${Math.max(x(Math.min(a,0.4))-l,1)}" height="15" rx="4" fill="var(--s3)"/><text x="${x(Math.min(a,0.4))+6}" y="${y+15}" class="t-strong">${fmtPct(a)} (${w.length})</text>`:'')+
       (isFinite(b)?`<rect x="${l}" y="${y+21}" width="${Math.max(x(Math.min(b,0.4))-l,1)}" height="15" rx="4" fill="var(--neutral)"/><text x="${x(Math.min(b,0.4))+6}" y="${y+33}">${fmtPct(b)}</text>`:'')+`</g>`;});
   const el=document.getElementById('fraudBars');el.innerHTML=s+'</svg>';bindTips(el);
-  const top=X.filter(d=>d.fraude>0).sort((a,b)=>b.fraude-a.fraude||b.renda-a.renda).slice(0,15);
-  document.getElementById('fraudTable').innerHTML=top.length?`<table><thead><tr><th>Proposta</th><th>Cliente</th><th>Data</th><th>Cidade</th><th class="num">Score</th><th class="num">Renda</th><th>Política</th><th class="num">Nota</th></tr></thead><tbody>`+
-    top.map(d=>`<tr title="${esc(d.motivos)}"><td>${d.id}</td><td>${d.cliente}</td><td>${d.data.split('-').reverse().join('/')}</td><td>${esc(d.cidade)}</td><td class="num">${d.score}</td><td class="num">${fmtR(d.renda)}</td><td>${d.aprovado?'<span class="pill ok">aprovada</span>':'<span class="pill no">reprovada</span>'}</td><td class="num"><b>${d.fraude}</b></td></tr>`).join('')+'</tbody></table>':'<p class="note">Nenhuma proposta com sinal na seleção.</p>';
+  const ACH={rejected_then_approved_jump:'reprovado, depois aprovado com salto',multi_city_30d:'outra cidade em até 30 dias',implausible_age:'idade impossível',implausible_income:'renda impossível',high_score_zero_income:'score alto com renda quase zero',incoherent_age:'idade incoerente entre propostas',cloned_income:'renda idêntica a outro cliente',high_score_early_default:'score alto com atraso longo',round_income:'renda redonda',repeated_proposal_id:'ID de proposta repetido'};
+  const FORTE=[['idadeInc','idade incoerente'],['reprovAntes','reprovado antes'],['cidade30','outra cidade em 30 dias'],['anomalia','cadastro impossível']];
+  const forte=d=>FORTE.filter(([k])=>d[k]).map(([,l])=>l);
+  const all=X.filter(d=>d.fraude>0).sort((a,b)=>b.fraude-a.fraude||b.renda-a.renda);const nF=all.filter(d=>forte(d).length).length;
+  const list=S.fraudStrong?all.filter(d=>forte(d).length):all;
+  const ch=document.getElementById('fraudChips');
+  ch.innerHTML=`<button class="chip" data-f="0" aria-pressed="${!S.fraudStrong}">Todas com indicativo <span class="n">${fmtInt(all.length)}</span></button><button class="chip" data-f="1" aria-pressed="${S.fraudStrong}">Pelo menos um sinal forte <span class="n">${fmtInt(nF)}</span></button>`;
+  ch.querySelectorAll('button').forEach(b=>b.onclick=()=>{S.fraudStrong=b.dataset.f==='1';renderFraud(sel());});
+  document.getElementById('fraudTable').innerHTML=list.length?`<table><thead><tr><th>Proposta</th><th>Cliente</th><th>Data</th><th>Cidade</th><th class="num">Score</th><th class="num">Renda</th><th>Política</th><th class="num">Nota</th><th>Sinal forte</th><th>Achados</th></tr></thead><tbody>`+
+    list.map(d=>{const f=forte(d);const a=(d.motivos||'').split(';').map(s=>s.trim()).filter(Boolean).map(k=>ACH[k]||k);return `<tr><td>${d.id}</td><td>${d.cliente}</td><td>${d.data.split('-').reverse().join('/')}</td><td>${esc(d.cidade)}</td><td class="num">${d.score}</td><td class="num">${fmtR(d.renda)}</td><td>${d.aprovado?'<span class="pill ok">aprovada</span>':'<span class="pill no">reprovada</span>'}</td><td class="num"><b>${d.fraude}</b></td><td class="forte">${f.length?esc(f.join(', ')):'<span style="color:var(--text-secondary);font-weight:400">—</span>'}</td><td class="ach">${esc(a.join(', '))}</td></tr>`;}).join('')+'</tbody></table>':'<p class="note">Nenhuma proposta com sinal na seleção.</p>';
+  document.getElementById('fraudCount').textContent=`Mostrando ${fmtInt(list.length)} de ${fmtInt(all.length)} propostas com indicativo na seleção (${fmtInt(nF)} com pelo menos um sinal forte).`;
 }
 
 // ---------- months & regions ----------
