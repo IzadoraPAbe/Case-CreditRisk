@@ -196,6 +196,7 @@ footer{color:var(--text-tertiary);font-size:12px;border-top:1px solid var(--bord
   <p class="lead">Os dados incompatíveis ficaram na base como sinais. Idade incoerente e mudança de cidade em poucos dias dobram a taxa de atraso entre os aprovados.</p>
   <div class="grid g2">
     <div class="card"><h3>Inadimplência com e sem cada sinal (aprovados da seleção)</h3><div class="legend" id="fraudLegend"></div><div id="fraudBars"></div></div>
+    <div class="card"><h3>Regras da nota de fraude (seleção)</h3><p class="cap">Nota da proposta = soma dos pesos das regras que ela aciona.</p><div class="tablewrap" id="fraudRules"></div></div>
   </div>
   <div class="card" style="margin-top:14px"><h3>Propostas com indicativo de fraude (seleção)</h3><p class="cap">Nota = soma dos pesos das regras. Sinal forte = idade incoerente, reprovado antes, outra cidade em até 30 dias ou cadastro impossível; ele fica na proposta posterior do par, e a anterior mostra o achado só na coluna Achados.</p><div class="fchips" id="fraudChips"></div><div class="tablewrap" id="fraudTable"></div><p class="fcount" id="fraudCount"></p></div>
 </section>
@@ -484,6 +485,9 @@ function renderFraud(X){
   const ACH={rejected_then_approved_jump:'reprovado, depois aprovado com salto',multi_city_30d:'outra cidade em até 30 dias',implausible_age:'idade impossível',implausible_income:'renda impossível',high_score_zero_income:'score alto com renda quase zero',incoherent_age:'idade incoerente entre propostas',cloned_income:'renda idêntica a outro cliente',high_score_early_default:'score alto com atraso longo',round_income:'renda redonda',repeated_proposal_id:'ID de proposta repetido'};
   const FORTE=[['idadeInc','idade incoerente'],['reprovAntes','reprovado antes'],['cidade30','outra cidade em 30 dias'],['anomalia','cadastro impossível']];
   const forte=d=>FORTE.filter(([k])=>d[k]).map(([,l])=>l);
+  const PESO=[['rejected_then_approved_jump',4,1],['multi_city_30d',3,1],['implausible_age',3,1],['implausible_income',3,1],['high_score_zero_income',3,0],['incoherent_age',2,1],['cloned_income',2,0],['high_score_early_default',2,0],['round_income',1,0],['repeated_proposal_id',1,0]];
+  const has=(d,k)=>(d.motivos||'').split(';').map(s=>s.trim()).includes(k);
+  document.getElementById('fraudRules').innerHTML=`<table><thead><tr><th>Regra</th><th class="num">Peso</th><th class="num">Propostas</th></tr></thead><tbody>`+PESO.map(([k,w,f])=>`<tr><td>${ACH[k].charAt(0).toUpperCase()+ACH[k].slice(1)}${f?' <span class="pill no">forte</span>':''}</td><td class="num">${w}</td><td class="num">${fmtInt(X.filter(d=>has(d,k)).length)}</td></tr>`).join('')+'</tbody></table>';
   const all=X.filter(d=>d.fraude>0).sort((a,b)=>b.fraude-a.fraude||b.renda-a.renda);const nF=all.filter(d=>forte(d).length).length;
   const list=S.fraudStrong?all.filter(d=>forte(d).length):all;
   const ch=document.getElementById('fraudChips');
